@@ -4,9 +4,10 @@ A native Rust password-login vault plugin backed by the official Bitwarden
 Password Manager CLI. No Python interpreter, Python modules or Python build and
 test scripts are required. No custom vault cryptography is implemented.
 
-Requires Turan's secure host support from development commit `2c61370`; published
-Turan v0.4.0 predates that support. This plugin is not yet enabled for installation
-from the official registry.
+Requires **Turan 0.5.0 or later** and the official Bitwarden CLI. Older Turan
+versions reject this manifest rather than running a less protected fallback.
+Install the compatible stable plugin package through **Settings → Plugins → Discover**
+or from this repository's GitHub Releases.
 
 ## Build and install
 
