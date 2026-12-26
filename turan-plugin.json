@@ -2,13 +2,10 @@
   "api_version": 1,
   "id": "turan.bitwarden",
   "name": "Bitwarden",
-  "version": "0.3.4",
+  "version": "0.4.1",
   "description": "Search and manage password logins using the official Bitwarden CLI.",
   "entrypoint": [
-    "/usr/bin/python3",
-    "-I",
-    "-B",
-    "plugin.py"
+    "./turan-bitwarden"
   ],
   "timeout_ms": 120000,
   "commands": [
