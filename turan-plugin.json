@@ -1,0 +1,105 @@
+{
+  "api_version": 1,
+  "id": "turan.bitwarden",
+  "name": "Bitwarden",
+  "version": "0.3.4",
+  "description": "Search and manage password logins using the official Bitwarden CLI.",
+  "entrypoint": [
+    "/usr/bin/python3",
+    "-I",
+    "-B",
+    "plugin.py"
+  ],
+  "timeout_ms": 120000,
+  "commands": [
+    {
+      "id": "vault",
+      "title": "Bitwarden Vault",
+      "keyword": "bw-vault",
+      "view_id": "vault",
+      "description": "Search, view, create, edit and trash login items."
+    }
+  ],
+  "preferences": [
+    {
+      "id": "auth_mode",
+      "label": "Sign-in method",
+      "type": "select",
+      "default": "password",
+      "choices": [
+        {
+          "label": "Email and master password",
+          "value": "password"
+        },
+        {
+          "label": "Personal API key",
+          "value": "api"
+        }
+      ]
+    },
+    {
+      "id": "remember_email",
+      "label": "Remember email address",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "id": "bw_path",
+      "label": "Official bw CLI absolute path",
+      "type": "text",
+      "default": "/opt/homebrew/bin/bw",
+      "required": true
+    },
+    {
+      "id": "node_path",
+      "label": "Node absolute path (only for Node CLI)",
+      "type": "text",
+      "default": "/opt/homebrew/bin/node"
+    },
+    {
+      "id": "server_url",
+      "label": "Server URL (HTTPS)",
+      "type": "text",
+      "default": "https://vault.bitwarden.com",
+      "required": true
+    },
+    {
+      "id": "client_id",
+      "label": "Personal API client ID",
+      "type": "text",
+      "required": false
+    },
+    {
+      "id": "client_secret",
+      "label": "Personal API client secret",
+      "type": "secret",
+      "required": false,
+      "secret_scope": [
+        "server_url",
+        "client_id"
+      ],
+      "unlock_only": true
+    },
+    {
+      "id": "timeout_minutes",
+      "label": "Lock after minutes (up to 43200 / 30 days)",
+      "type": "number",
+      "min": 1,
+      "max": 43200,
+      "default": 60
+    }
+  ],
+  "volatile_session": true,
+  "interactive_auth": true,
+  "read_only_views": [
+    "vault",
+    "item:",
+    "new",
+    "edit:",
+    "delete:"
+  ],
+  "read_only_actions": [
+    "search"
+  ],
+  "reuse_encrypted_scratch": true
+}
