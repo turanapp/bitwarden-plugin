@@ -1,9 +1,12 @@
-# Bitwarden for Turan — 0.3.0
+# Bitwarden for Turan — 0.3.4
 
 A password-login vault UI backed by the official Bitwarden Password Manager CLI.
 Requires the accompanying Turan host changes: volatile sessions, encrypted scratch,
 lifecycle guards, scoped Keychain credentials and protected password inputs.
 An older host rejects this manifest instead of running a less protected fallback.
+The required host support is in Turan development commit `2c61370`; the published
+v0.4.0 app does not include it. This plugin is source-only until a compatible
+Turan release and verified plugin release packages are published.
 
 ## Setup
 
@@ -35,7 +38,7 @@ requirement imposed on all accounts. Bitwarden may request an additional API-key
 challenge for some automated/new-device sign-ins; the adapter reports that without
 bypassing the provider's checks. API credentials are bound to server URL/client ID
 in native Keychain storage. No manually copied access token is needed.
-Defaults: `https://vault.bitwarden.com`, five minutes after unlock. EU accounts can
+Defaults: `https://vault.bitwarden.com`, one hour after unlock. EU accounts can
 use `https://vault.bitwarden.eu`; self-hosted instances can use a custom HTTPS URL
 with a valid trusted certificate. TLS verification is never disabled. Changing
 server or client ID drops optional saved API credentials; re-enter them to use
