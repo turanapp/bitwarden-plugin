@@ -87,3 +87,9 @@ builds. It never connects to real accounts. Turan's security test runner additio
 exercises native Keychain, cancellation, OS notifications and isolated pasteboards.
 Real-account US/EU/custom-server sign-in and physical lock/sleep require acceptance
 with a disposable test account; do not send credentials in chat.
+
+For signed release packaging, set `TURAN_DEVELOPER_ID` to the exact Developer ID
+Application identity and run `sh build.sh`. The script signs the staged executable
+with hardened runtime and a secure timestamp before generating the ZIP, size and
+SHA-256 metadata. Cargo's cached build outputs are not used as the signature source.
+Submit the resulting ZIP to Apple notarization before publishing it.
