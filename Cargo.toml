@@ -1,6 +1,6 @@
 [package]
 name = "turan-bitwarden"
-version = "0.4.1"
+version = "0.5.0"
 edition = "2024"
 publish = false
 default-run = "turan-bitwarden"
@@ -19,14 +19,20 @@ libc = "0.2"
 tempfile = "3"
 zeroize = "1.9"
 unicase = "=2.10.0"
+aes = { version = "0.8", features = ["zeroize"] }
+cbc = { version = "0.1", features = ["zeroize"] }
+hmac = "0.12"
+hkdf = "0.12"
+pbkdf2 = "0.12"
+argon2 = { version = "0.5", features = ["zeroize"] }
+getrandom = "0.2"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 zip = { version = "2", default-features = false, features = ["deflate"], optional = true }
-
-[[bin]]
-name = "synthetic-bw"
-path = "src/bin/synthetic-bw.rs"
-required-features = ["synthetic-fixtures"]
 
 [[bin]]
 name = "package-release"
 path = "src/bin/package-release.rs"
 required-features = ["release-tools"]
+
+[dev-dependencies]
+rustls = "0.23"

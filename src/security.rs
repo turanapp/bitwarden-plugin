@@ -1,7 +1,7 @@
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
-    fs::{self, File, OpenOptions},
+    fs::{self, OpenOptions},
     io::{BufRead, Read, Write},
     ops::{Deref, DerefMut},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
@@ -135,32 +135,6 @@ pub fn private_dir(path: &Path) -> Result<()> {
     }
     Ok(())
 }
-pub fn encrypted_scratch() -> Result<PathBuf> {
-    if std::env::var("TURAN_PLUGIN_ENCRYPTED_TEMP").ok().as_deref() != Some("1") {
-        return Err("Encrypted storage is required. Update Turan before unlocking.");
-    }
-    let root = PathBuf::from(
-        std::env::var_os("TURAN_PLUGIN_TEMP_DIR").ok_or("Encrypted storage is required.")?,
-    );
-    if !root.is_absolute()
-        || root
-            .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir))
-    {
-        return Err("Invalid encrypted storage path.");
-    }
-    private_dir(&root)?;
-    let meta = fs::metadata(&root).map_err(|_| "Encrypted storage validation failed.")?;
-    let parent = fs::metadata(
-        root.parent()
-            .ok_or("Encrypted storage validation failed.")?,
-    )
-    .map_err(|_| "Encrypted storage validation failed.")?;
-    if meta.dev() == parent.dev() {
-        return Err("Encrypted storage validation failed.");
-    }
-    Ok(root)
-}
 pub fn private_read(path: &Path, limit: usize) -> Result<Zeroizing<Vec<u8>>> {
     let mut f = OpenOptions::new()
         .read(true)
@@ -247,88 +221,4 @@ pub fn remembered_email(p: &Value, email: Option<&str>) -> String {
     data_root()
         .and_then(|r| remember_at(&r, p, email).ok())
         .unwrap_or_default()
-}
-pub fn trusted_cli(v: &str) -> Result<PathBuf> {
-    let p = Path::new(v);
-    if !p.is_absolute() {
-        return Err("Configure an absolute path to the official bw CLI.");
-    }
-    let p = p
-        .canonicalize()
-        .map_err(|_| "Install the official bw CLI and configure its absolute path.")?;
-    let m = fs::metadata(&p).map_err(|_| "CLI unavailable.")?;
-    if !m.is_file()
-        || !matches!(m.uid(), 0) && m.uid() != unsafe { libc::getuid() }
-        || m.mode() & 0o022 != 0
-        || m.mode() & 0o111 == 0
-    {
-        return Err("The CLI executable has unsafe ownership or permissions.");
-    }
-    Ok(p)
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CliSetupIssue {
-    CliMissing,
-    CliConfiguration,
-    NodeMissing,
-    NodeConfiguration,
-    UnsupportedWrapper,
-}
-impl CliSetupIssue {
-    pub fn message(self) -> &'static str {
-        match self {
-            Self::CliMissing => {
-                "Install the official Bitwarden CLI or configure its absolute path."
-            }
-            Self::CliConfiguration => {
-                "The Bitwarden CLI path, ownership or permissions need attention."
-            }
-            Self::NodeMissing => {
-                "This Bitwarden CLI distribution needs Node.js. Install Node.js or configure its absolute path."
-            }
-            Self::NodeConfiguration => "The Node.js path, ownership or permissions need attention.",
-            Self::UnsupportedWrapper => {
-                "Select the official standalone bw executable or its direct Node entrypoint; shell wrappers are unsupported."
-            }
-        }
-    }
-}
-pub fn cli_setup(p: &Value) -> std::result::Result<Vec<PathBuf>, CliSetupIssue> {
-    let bw_value = p
-        .get("bw_path")
-        .and_then(Value::as_str)
-        .unwrap_or("/opt/homebrew/bin/bw");
-    let bw = trusted_cli(bw_value).map_err(|_| {
-        if Path::new(bw_value).is_absolute() && !Path::new(bw_value).exists() {
-            CliSetupIssue::CliMissing
-        } else {
-            CliSetupIssue::CliConfiguration
-        }
-    })?;
-    let mut header = [0u8; 256];
-    let n = File::open(&bw)
-        .and_then(|mut f| f.read(&mut header))
-        .map_err(|_| CliSetupIssue::CliConfiguration)?;
-    let h = &header[..n];
-    if h.starts_with(b"#!/usr/bin/env node") || h.starts_with(b"#!/usr/bin/node") {
-        let node_value = p
-            .get("node_path")
-            .and_then(Value::as_str)
-            .unwrap_or("/opt/homebrew/bin/node");
-        let node = trusted_cli(node_value).map_err(|_| {
-            if Path::new(node_value).is_absolute() && !Path::new(node_value).exists() {
-                CliSetupIssue::NodeMissing
-            } else {
-                CliSetupIssue::NodeConfiguration
-            }
-        })?;
-        return Ok(vec![node, bw]);
-    }
-    if h.starts_with(b"#!") {
-        return Err(CliSetupIssue::UnsupportedWrapper);
-    }
-    Ok(vec![bw])
-}
-pub fn cli_command(p: &Value) -> Result<Vec<PathBuf>> {
-    cli_setup(p).map_err(CliSetupIssue::message)
 }

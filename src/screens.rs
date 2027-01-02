@@ -79,6 +79,13 @@ pub fn unlock_form(
         );
         f["choices"] = json!([{"label":"Authenticator app","value":"0"},{"label":"Email","value":"1"},{"label":"YubiKey OTP","value":"3"}]);
         fields.push(f);
+        fields.push(field(
+            "remember_device",
+            "Remember this device for 30 days (two-step verification)",
+            "boolean",
+            Some(json!(false)),
+            false,
+        ));
     }
     let mut screen = form(
         if api {
@@ -266,8 +273,8 @@ pub fn list_from(entries: &Value, folders: &Value, query: &str, group: &str) -> 
     )
 }
 pub fn list_screen(vault: &mut Vault<'_>, query: &str, group: Option<&str>) -> Result<Value> {
-    let entries = vault.bw_json(&["list", "items"], None)?;
-    let folders = vault.bw_json(&["list", "folders"], None)?;
+    let entries = vault.entries()?;
+    let folders = vault.folders()?;
     let group = group.unwrap_or(&vault.group);
     let screen = list_from(&entries, &folders, query, group)?;
     vault.group = text(&screen["fields"][0], "default").into();
@@ -292,6 +299,19 @@ pub fn detail(data: &Value, id: &str) -> Value {
     }
     let username = text(&data["login"], "username");
     json!({"type":"detail","title":if text(data,"name").is_empty(){"Login".into()}else{text(data,"name").chars().take(200).collect::<String>()},"markdown":"","fields":[{"label":"Username","value":if username.is_empty(){"—"}else{username}},{"label":"Password","value":"••••••••"},{"label":"Website","value":if uris.is_empty(){"—".into()}else{uris.join("\n")}}],"actions":actions})
+}
+pub fn forget_form(p: &Value, email: &str, server: &str) -> Result<Value> {
+    let mut f = field("server", "Server", "select", Some(json!(server)), false);
+    f["choices"] = json!(server_choices(p)?);
+    Ok(form(
+        "Forget remembered Bitwarden device",
+        vec![
+            f,
+            field("email", "Bitwarden email", "text", Some(json!(email)), true),
+        ],
+        "forget_device",
+        "Forget Device",
+    ))
 }
 pub fn dispatch(request: &Value, vault: &mut Vault<'_>) -> Result<SecretJson> {
     let kind = text(request, "type");
@@ -324,8 +344,8 @@ pub fn dispatch(request: &Value, vault: &mut Vault<'_>) -> Result<SecretJson> {
         if !matches!(column, "password" | "username") {
             return Err("Unsupported clipboard action.");
         }
-        let data = vault.get(id)?;
-        return Ok(SecretJson(json!({"text":text(&data["login"],column)})));
+        let secret = vault.secret(id, column)?;
+        return Ok(SecretJson(json!({"text":secret.as_str()})));
     }
     if kind == "submit" {
         let (verb, id) = action.split_once(':').unwrap_or((action, ""));
@@ -339,7 +359,9 @@ pub fn dispatch(request: &Value, vault: &mut Vault<'_>) -> Result<SecretJson> {
                     if revision(&current)? != expected {
                         return Err("This login changed. Reopen it before editing.");
                     }
-                    vault.save(values, Some(id), Some(current))?;
+                    let mut checked = SecretJson(values.clone());
+                    checked["_expected_revision"] = json!(expected);
+                    vault.save(&checked, Some(id), Some(current))?;
                 }
                 return list_screen(vault, "", None).map(SecretJson);
             }
@@ -348,7 +370,7 @@ pub fn dispatch(request: &Value, vault: &mut Vault<'_>) -> Result<SecretJson> {
                     return Err("Confirm moving this login to Trash.");
                 }
                 vault.get(id)?;
-                vault.bw(&["delete", "item", identifier(id)?], None, None)?;
+                vault.trash(identifier(id)?)?;
                 return list_screen(vault, "", None).map(SecretJson);
             }
             "search" => {
@@ -373,7 +395,7 @@ pub fn dispatch(request: &Value, vault: &mut Vault<'_>) -> Result<SecretJson> {
             unlock_form(vault.minutes, vault.p, &vault.email, &vault.server, None)?
         }
         "sync" => {
-            vault.bw(&["sync"], None, None)?;
+            vault.sync_check()?;
             list_screen(vault, "", None)?
         }
         "vault" => list_screen(vault, "", None)?,
@@ -405,45 +427,4 @@ pub fn dispatch(request: &Value, vault: &mut Vault<'_>) -> Result<SecretJson> {
         }
     };
     Ok(SecretJson(response))
-}
-
-pub fn cli_setup_screen(issue: CliSetupIssue) -> Value {
-    let (title, instructions) = match issue {
-        CliSetupIssue::CliMissing => (
-            "Install Bitwarden CLI",
-            "Bitwarden needs the official Bitwarden CLI on this Mac.\n\nInstall it using the official guide below. Then open **Turan Settings → Plugins → Bitwarden → Configure** and set **Official bw CLI absolute path**.\n\nTypical locations: `/opt/homebrew/bin/bw` on Apple Silicon, or `/usr/local/bin/bw` on Intel. If it is already installed elsewhere, select its actual absolute path.\n\nChoose **Check Again** when setup is complete.",
-        ),
-        CliSetupIssue::NodeMissing => (
-            "Node.js is required",
-            "The selected Bitwarden CLI uses Node.js, but the configured Node executable was not found.\n\nInstall Node.js, then set **Node absolute path** in **Turan Settings → Plugins → Bitwarden → Configure**. You can also use Bitwarden’s official standalone CLI, which does not require Node.js.\n\nChoose **Check Again** when setup is complete.",
-        ),
-        CliSetupIssue::NodeConfiguration => (
-            "Check Node.js configuration",
-            "The configured Node executable cannot be used safely. Its path must be absolute, executable, and have safe ownership and permissions.\n\nReview **Node absolute path** in **Turan Settings → Plugins → Bitwarden → Configure**. Reinstall Node.js from its official source if needed, then choose **Check Again**.",
-        ),
-        CliSetupIssue::CliConfiguration => (
-            "Check Bitwarden CLI configuration",
-            "The configured Bitwarden CLI cannot be used safely. Its path must be absolute, executable, and have safe ownership and permissions.\n\nReview **Official bw CLI absolute path** in **Turan Settings → Plugins → Bitwarden → Configure**. Reinstall the official CLI if needed, then choose **Check Again**.",
-        ),
-        CliSetupIssue::UnsupportedWrapper => (
-            "Choose the official Bitwarden CLI",
-            "The selected executable is a shell or interpreter wrapper. Choose Bitwarden’s official standalone executable, or the direct Node entrypoint with an explicit Node path.\n\nUpdate **Turan Settings → Plugins → Bitwarden → Configure**, then choose **Check Again**.",
-        ),
-    };
-    let mut actions = vec![
-        json!({"id":"cli-guide","title":"Open Official Installation Guide","action":{"type":"open_url","url":"https://bitwarden.com/help/cli/"}}),
-    ];
-    if matches!(
-        issue,
-        CliSetupIssue::NodeMissing | CliSetupIssue::NodeConfiguration
-    ) {
-        actions.push(json!({"id":"node-guide","title":"Open Node.js Website","action":{"type":"open_url","url":"https://nodejs.org/"}}));
-    }
-    actions.push(item(
-        "retry",
-        "Check Again",
-        "vault",
-        "Check the configured CLI and Node paths",
-    ));
-    json!({"type":"detail","title":title,"reset_navigation":true,"markdown":instructions,"actions":actions})
 }

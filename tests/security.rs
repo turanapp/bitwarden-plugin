@@ -1,14 +1,10 @@
 use serde_json::{Value, json};
 use std::{
-    cell::RefCell,
-    collections::{BTreeMap, VecDeque},
     fs,
     io::Cursor,
     os::unix::fs::{MetadataExt, PermissionsExt, symlink},
-    rc::Rc,
 };
-use turan_bitwarden::{cli::Backend, screens::*, security::*, vault::*};
-use zeroize::Zeroizing;
+use turan_bitwarden::{screens::*, security::*, vault::*};
 fn private_temp() -> tempfile::TempDir {
     tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o700))
@@ -19,46 +15,7 @@ const ID: &str = "12345678-1234-1234-1234-123456789012";
 fn entry() -> Value {
     json!({"id":ID,"type":1,"name":"Github","revisionDate":"rev1","login":{"username":"ada","password":"DO_NOT_LEAK","totp":"KEEP_TOTP","uris":[{"uri":"https://github.com","match":1},{"uri":"https://example.com","match":0}]},"notes":"KEEP_NOTES","fields":[{"name":"hidden","value":"KEEP_FIELD","type":1}],"favorite":true})
 }
-#[derive(Default)]
-struct Recording {
-    responses: VecDeque<Value>,
-    calls: Vec<(Vec<String>, BTreeMap<String, String>, Option<String>)>,
-}
-struct Mock(Rc<RefCell<Recording>>);
-impl Backend for Mock {
-    fn run(
-        &mut self,
-        args: &[&str],
-        env: &SecretEnv,
-        input: Option<&str>,
-    ) -> Result<Zeroizing<String>> {
-        let mut r = self.0.borrow_mut();
-        r.calls.push((
-            args.iter().map(|s| s.to_string()).collect(),
-            env.0.clone(),
-            input.map(str::to_owned),
-        ));
-        let value = r.responses.pop_front().ok_or("Unexpected CLI call.")?;
-        Ok(Zeroizing::new(serde_json::to_string(&value).unwrap()))
-    }
-    fn login(&mut self, _: &SecretEnv, _: &str, _: &str) -> Result<Zeroizing<String>> {
-        Err("Unexpected login.")
-    }
-}
-fn mocked<'a>(p: &'a Value, responses: Vec<Value>) -> (Vault<'a>, Rc<RefCell<Recording>>) {
-    let r = Rc::new(RefCell::new(Recording {
-        responses: responses.into(),
-        ..Default::default()
-    }));
-    let mut v = Vault::new(p).unwrap();
-    v.backend = Box::new(Mock(r.clone()));
-    (v, r)
-}
-fn unlocked(v: &mut Vault<'_>) {
-    v.session = Some(Zeroizing::new("SYNTHETIC_SESSION".into()));
-    v.created = now();
-    v.expires = now() + 300;
-}
+
 #[test]
 fn default_is_one_hour_and_thirty_days_is_maximum() {
     assert_eq!(Vault::new(&json!({})).unwrap().minutes, 60);
@@ -203,122 +160,6 @@ fn protected_organization_deleted_and_nonlogin_items_are_denied() {
     }
 }
 #[test]
-fn locked_vault_cannot_copy_or_read_item() {
-    let p = json!({});
-    let (mut v, c) = mocked(&p, vec![]);
-    assert!(
-        dispatch(
-            &json!({"type":"secure_copy","action_id":format!("password:{ID}")}),
-            &mut v
-        )
-        .is_err()
-    );
-    assert!(c.borrow().calls.is_empty());
-}
-#[test]
-fn current_item_is_fetched_only_when_copy_is_activated() {
-    let p = json!({});
-    let (mut v, c) = mocked(&p, vec![entry()]);
-    unlocked(&mut v);
-    let response = dispatch(
-        &json!({"type":"secure_copy","action_id":format!("password:{ID}")}),
-        &mut v,
-    )
-    .unwrap();
-    assert_eq!(response["text"], "DO_NOT_LEAK");
-    assert_eq!(c.borrow().calls[0].0, vec!["get", "item", ID]);
-}
-#[test]
-fn delete_requires_explicit_confirmation() {
-    let p = json!({});
-    let (mut v, c) = mocked(&p, vec![]);
-    unlocked(&mut v);
-    assert!(
-        dispatch(
-            &json!({"type":"submit","action_id":format!("delete:{ID}"),"values":{"confirm":false}}),
-            &mut v
-        )
-        .is_err()
-    );
-    assert!(c.borrow().calls.is_empty());
-}
-#[test]
-fn stale_revision_never_mutates_remote_item() {
-    let p = json!({});
-    let (mut v, c) = mocked(&p, vec![entry()]);
-    unlocked(&mut v);
-    assert!(dispatch(&json!({"type":"submit","action_id":format!("save:{ID}:stale"),"values":{"name":"Edited"}}),&mut v).is_err());
-    assert_eq!(c.borrow().calls.len(), 1);
-    assert_eq!(c.borrow().calls[0].0[0], "get");
-}
-#[test]
-fn manual_lock_is_local_and_explicit() {
-    let p = json!({});
-    let (mut v, c) = mocked(&p, vec![]);
-    unlocked(&mut v);
-    let s = dispatch(&json!({"type":"view","view_id":"lock"}), &mut v).unwrap();
-    assert!(v.session.is_none());
-    assert_eq!(s["reset_navigation"], true);
-    assert_eq!(
-        item("lock", "Lock", "lock", "")["action"]["type"],
-        "lock_session"
-    );
-    assert!(c.borrow().calls.is_empty());
-}
-#[test]
-fn organization_membership_fails_closed() {
-    let p = json!({});
-    let (mut v, _) = mocked(&p, vec![json!([{"id":"org"}])]);
-    unlocked(&mut v);
-    assert!(v.require_personal_account().is_err());
-    assert!(v.session.is_none());
-}
-#[test]
-fn account_binding_expiry_and_clock_rollback_refuse_restore() {
-    let p = json!({"auth_mode":"api","client_id":"user.synthetic","timeout_minutes":5});
-    for (at, created, expires, account) in [
-        (1300, 1000, 1300, None),
-        (900, 1000, 1300, None),
-        (1001, 1000, 1300, Some("foreign")),
-    ] {
-        let mut v = Vault::new(&p).unwrap();
-        let state = json!({"account":account.unwrap_or(&v.account),"session":"fake","created":created,"expires":expires,"data":{}});
-        v.restore(&state, at).unwrap();
-        assert!(v.session.is_none());
-    }
-}
-#[test]
-fn preference_shortening_cannot_extend_restored_deadline() {
-    let p = json!({"auth_mode":"api","client_id":"user.synthetic","timeout_minutes":1});
-    let mut v = Vault::new(&p).unwrap();
-    let state = json!({"account":v.account,"session":"fake","created":1000,"expires":1300});
-    v.restore(&state, 1100).unwrap();
-    assert!(v.session.is_none());
-}
-#[test]
-fn selected_server_email_and_folder_restore_with_account_binding() {
-    let p = json!({});
-    let mut v = Vault::new(&p).unwrap();
-    v.server = "https://vault.bitwarden.eu".into();
-    let account = v.account_identity("synthetic@example.test");
-    v.server = "https://vault.bitwarden.com".into();
-    let state = json!({"server_url":"https://vault.bitwarden.eu","login_email":"synthetic@example.test","group":"favorites","account":account,"session":"fake","created":1000,"expires":1300});
-    v.restore(&state, 1001).unwrap();
-    assert!(v.session.is_some());
-    assert_eq!(v.server, "https://vault.bitwarden.eu");
-    assert_eq!(v.group, "favorites");
-}
-#[test]
-fn request_without_encryption_never_creates_cli_state() {
-    assert!(
-        turan_bitwarden::handle(
-            &json!({"type":"submit","action_id":"unlock","values":{"password":"secret"}})
-        )
-        .unwrap()["session"]
-            .is_null()
-    );
-}
-#[test]
 fn private_files_refuse_symlinks_and_unsafe_permissions() {
     let d = private_temp();
     let target = d.path().join("target");
@@ -359,91 +200,6 @@ fn remembered_email_cannot_follow_symlink() {
     assert_eq!(fs::read_to_string(target).unwrap(), "sentinel");
 }
 #[test]
-fn cli_requires_explicit_safe_executable_and_rejects_wrappers() {
-    assert!(trusted_cli("bw").is_err());
-    let d = private_temp();
-    let bw = d.path().join("bw");
-    fs::write(&bw, "#!/bin/sh\nexit 0\n").unwrap();
-    fs::set_permissions(&bw, fs::Permissions::from_mode(0o777)).unwrap();
-    assert!(trusted_cli(bw.to_str().unwrap()).is_err());
-    fs::set_permissions(&bw, fs::Permissions::from_mode(0o700)).unwrap();
-    assert!(cli_command(&json!({"bw_path":bw})).is_err());
-}
-#[test]
-fn node_interpreter_is_pinned_and_not_resolved_through_path() {
-    let d = private_temp();
-    let bw = d.path().join("bw");
-    let node = d.path().join("node");
-    fs::write(&bw, "#!/usr/bin/env node\n").unwrap();
-    fs::write(&node, "native").unwrap();
-    for p in [&bw, &node] {
-        fs::set_permissions(p, fs::Permissions::from_mode(0o700)).unwrap();
-    }
-    assert_eq!(
-        cli_command(&json!({"bw_path":bw,"node_path":node})).unwrap(),
-        vec![node.canonicalize().unwrap(), bw.canonicalize().unwrap()]
-    );
-}
-#[test]
-fn master_password_and_api_key_are_environment_only() {
-    let p = json!({"auth_mode":"api","client_id":"user.synthetic","client_secret":"SYNTHETIC_KEY"});
-    let (mut v, c) = mocked(&p, vec![json!("ok"), json!("ok")]);
-    v.bw(&["login", "--apikey"], None, None).unwrap();
-    v.bw(
-        &["unlock", "--passwordenv", "TURAN_BW_PASSWORD", "--raw"],
-        None,
-        Some("SYNTHETIC_MASTER"),
-    )
-    .unwrap();
-    for (args, _, _) in &c.borrow().calls {
-        assert!(
-            !args
-                .iter()
-                .any(|a| a == "SYNTHETIC_KEY" || a == "SYNTHETIC_MASTER")
-        );
-    }
-    assert_eq!(c.borrow().calls[0].1["BW_CLIENTSECRET"], "SYNTHETIC_KEY");
-    assert_eq!(
-        c.borrow().calls[1].1["TURAN_BW_PASSWORD"],
-        "SYNTHETIC_MASTER"
-    );
-    assert!(!c.borrow().calls[1].1.contains_key("BW_CLIENTSECRET"));
-}
-#[test]
-fn private_transaction_directory_is_cleaned_and_state_is_memory_only() {
-    let root = private_temp();
-    let p = json!({"auth_mode":"api","client_id":"user.synthetic"});
-    let path;
-    {
-        let mut v = Vault::new(&p).unwrap();
-        let at = now();
-        let state = SecretJson(
-            json!({"account":v.account,"session":"fake","created":at-1,"expires":at+299,"data":{"accessToken":"SYNTHETIC_TOKEN"}}),
-        );
-        v.prepare_in(root.path(), Some(&state.to_string()), at)
-            .unwrap();
-        path = v.path().unwrap().to_owned();
-        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o700);
-        assert_eq!(
-            fs::metadata(path.join("data.json")).unwrap().mode() & 0o777,
-            0o600
-        );
-        for key in [
-            "BW_SESSION",
-            "NODE_TLS_REJECT_UNAUTHORIZED",
-            "HTTP_PROXY",
-            "TURAN_BW_PASSWORD",
-        ] {
-            assert!(!v.env.contains_key(key));
-        }
-        let envelope = v.outgoing().unwrap().unwrap();
-        assert!(text(&envelope, "data").contains("SYNTHETIC_TOKEN"));
-        assert!(envelope["ttl_seconds"].as_u64().unwrap() <= 299);
-    }
-    assert!(!path.exists());
-    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
-}
-#[test]
 fn line_protocol_is_bounded_and_keeps_auth_frame_unread() {
     let mut c = Cursor::new(b"{}\n{\"code\":\"123456\"}\n");
     assert_eq!(&*read_line(&mut c, 10).unwrap(), b"{}\n");
@@ -479,32 +235,4 @@ fn native_number_preferences_accept_integral_floats_without_coercing_invalid_val
     ] {
         assert!(Vault::new(&json!({"timeout_minutes":value})).is_err());
     }
-}
-
-#[test]
-fn setup_guidance_never_offers_secret_inputs_or_automatic_installation() {
-    for issue in [
-        CliSetupIssue::CliMissing,
-        CliSetupIssue::CliConfiguration,
-        CliSetupIssue::NodeMissing,
-        CliSetupIssue::NodeConfiguration,
-        CliSetupIssue::UnsupportedWrapper,
-    ] {
-        let screen = cli_setup_screen(issue);
-        assert_eq!(screen["type"], "detail");
-        assert_eq!(screen["reset_navigation"], true);
-        assert!(screen.get("fields").is_none());
-        for action in screen["actions"].as_array().unwrap() {
-            assert!(matches!(
-                text(&action["action"], "type"),
-                "open_url" | "view"
-            ));
-        }
-    }
-}
-#[test]
-fn missing_cli_secure_copy_still_fails_closed() {
-    let root = private_temp();
-    let request = json!({"type":"secure_copy","preferences":{"bw_path":root.path().join("missing")},"action_id":format!("password:{ID}"),"session":"SYNTHETIC_SESSION"});
-    assert!(turan_bitwarden::handle(&request).is_err());
 }

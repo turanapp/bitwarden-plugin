@@ -2,8 +2,8 @@
   "api_version": 1,
   "id": "turan.bitwarden",
   "name": "Bitwarden",
-  "version": "0.4.1",
-  "description": "Search and manage password logins using the official Bitwarden CLI.",
+  "version": "0.5.0",
+  "description": "Manage personal password logins through the Bitwarden client API. Requires Turan 0.6.0+; no CLI installation needed.",
   "entrypoint": [
     "./turan-bitwarden"
   ],
@@ -39,19 +39,6 @@
       "label": "Remember email address",
       "type": "boolean",
       "default": true
-    },
-    {
-      "id": "bw_path",
-      "label": "Official bw CLI absolute path",
-      "type": "text",
-      "default": "/opt/homebrew/bin/bw",
-      "required": true
-    },
-    {
-      "id": "node_path",
-      "label": "Node absolute path (only for Node CLI)",
-      "type": "text",
-      "default": "/opt/homebrew/bin/node"
     },
     {
       "id": "server_url",
@@ -98,5 +85,6 @@
   "read_only_actions": [
     "search"
   ],
-  "reuse_encrypted_scratch": true
+  "memory_only_session": true,
+  "remember_device": true
 }

@@ -1,0 +1,1 @@
+Public, synthetic self-signed localhost certificate and private key used ONLY by local TLS transport tests. Never use this key for real credentials or production TLS. Tests do not install this certificate in the system trust store.
